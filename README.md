@@ -20,3 +20,5 @@ cd ~/bench-casa
 ./env/bin/pip install -e apps/fi
 bench --site fi.bantoo.app install-app fi
 ```
+
+Follows the rules for every app on this bench: see "One home for everything" in the README of the private `audience` repo.
