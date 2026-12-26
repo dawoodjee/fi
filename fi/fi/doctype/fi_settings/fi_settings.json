@@ -1,0 +1,121 @@
+{
+ "actions": [],
+ "creation": "2026-12-22 11:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "section_workspace",
+  "company_name",
+  "setup_completed",
+  "column_break_defaults",
+  "default_currency",
+  "default_scope",
+  "section_team",
+  "team_visibility",
+  "section_ai",
+  "ai_mode",
+  "ai_provider",
+  "ai_model",
+  "ai_api_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_workspace",
+   "fieldtype": "Section Break",
+   "label": "Workspace"
+  },
+  {
+   "fieldname": "company_name",
+   "fieldtype": "Data",
+   "label": "Company Name"
+  },
+  {
+   "default": "0",
+   "fieldname": "setup_completed",
+   "fieldtype": "Check",
+   "label": "Setup Completed"
+  },
+  {
+   "fieldname": "column_break_defaults",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "ZMW",
+   "fieldname": "default_currency",
+   "fieldtype": "Data",
+   "label": "Default Currency"
+  },
+  {
+   "default": "Business",
+   "fieldname": "default_scope",
+   "fieldtype": "Select",
+   "label": "Default Scope",
+   "options": "Business\nPersonal"
+  },
+  {
+   "fieldname": "section_team",
+   "fieldtype": "Section Break",
+   "label": "Team Visibility"
+  },
+  {
+   "default": "own_only",
+   "description": "own_only: members see their own receipts (admins see all). everyone: all members see team receipts.",
+   "fieldname": "team_visibility",
+   "fieldtype": "Select",
+   "label": "Team Receipt Visibility",
+   "options": "own_only\neveryone"
+  },
+  {
+   "fieldname": "section_ai",
+   "fieldtype": "Section Break",
+   "label": "AI Processing"
+  },
+  {
+   "default": "shared_mcp",
+   "description": "shared_mcp: one admin desktop MCP processes the team queue. server_api: Frappe calls a configured AI API automatically.",
+   "fieldname": "ai_mode",
+   "fieldtype": "Select",
+   "label": "AI Processing Mode",
+   "options": "shared_mcp\nserver_api"
+  },
+  {
+   "default": "gemini",
+   "depends_on": "eval:doc.ai_mode=='server_api'",
+   "fieldname": "ai_provider",
+   "fieldtype": "Select",
+   "label": "Server AI Provider",
+   "options": "gemini\nopenai\nanthropic"
+  },
+  {
+   "default": "gemini-2.5-flash",
+   "depends_on": "eval:doc.ai_mode=='server_api'",
+   "fieldname": "ai_model",
+   "fieldtype": "Data",
+   "label": "Server AI Model"
+  },
+  {
+   "depends_on": "eval:doc.ai_mode=='server_api'",
+   "fieldname": "ai_api_key",
+   "fieldtype": "Password",
+   "label": "Server AI API Key"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-22 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fi",
+ "name": "Fi Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
