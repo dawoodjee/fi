@@ -20,6 +20,7 @@
   "currency",
   "subtotal",
   "tax_amount",
+  "tax_id",
   "total",
   "section_items",
   "items",
@@ -145,6 +146,11 @@
    "fieldtype": "Float",
    "label": "Tax / VAT",
    "precision": "2"
+  },
+  {
+   "fieldname": "tax_id",
+   "fieldtype": "Data",
+   "label": "Tax ID / TPIN"
   },
   {
    "fieldname": "total",

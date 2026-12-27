@@ -11,6 +11,7 @@
   "column_break_defaults",
   "default_currency",
   "default_scope",
+  "tax_country",
   "section_team",
   "team_visibility",
   "section_ai",
@@ -70,6 +71,13 @@
    "fieldtype": "Select",
    "label": "Default Scope",
    "options": "Business\nPersonal"
+  },
+  {
+   "default": "ZM",
+   "fieldname": "tax_country",
+   "fieldtype": "Select",
+   "label": "Tax Country Preset",
+   "options": "ZM\nZA\nKE\nGB\nUS\nNONE"
   },
   {
    "fieldname": "section_team",

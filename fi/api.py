@@ -67,7 +67,7 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.6.0", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.7.0", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -180,6 +180,7 @@ def _get_fi_settings_dict() -> dict:
 		"setup_completed": False,
 		"default_currency": "ZMW",
 		"default_scope": "business",
+		"tax_country": "ZM",
 		"team_visibility": "own_only",
 		"ai_mode": "shared_mcp",
 		"ai_provider": "gemini",
@@ -210,6 +211,7 @@ def _get_fi_settings_dict() -> dict:
 			"setup_completed": bool(cint(getattr(doc, "setup_completed", 0))),
 			"default_currency": ((getattr(doc, "default_currency", None) or "ZMW").strip().upper() or "ZMW"),
 			"default_scope": "personal" if raw_scope == "personal" else "business",
+			"tax_country": (getattr(doc, "tax_country", None) or "ZM").strip().upper() or "ZM",
 			"team_visibility": (
 				"everyone" if getattr(doc, "team_visibility", "own_only") == "everyone" else "own_only"
 			),
@@ -312,6 +314,7 @@ def _build_profile_payload(user: str) -> dict:
 		"setup_completed": settings["setup_completed"],
 		"default_currency": settings["default_currency"],
 		"default_scope": settings["default_scope"],
+		"tax_country": settings["tax_country"],
 		"team_visibility": settings["team_visibility"],
 		"ai_mode": settings["ai_mode"],
 		"ai_provider": settings["ai_provider"],
@@ -348,6 +351,7 @@ def update_site_config(
 	workspace_stage: str | None = None,
 	default_currency: str | None = None,
 	default_scope: str | None = None,
+	tax_country: str | None = None,
 	team_visibility: str | None = None,
 	ai_mode: str | None = None,
 	ai_provider: str | None = None,
@@ -384,6 +388,8 @@ def update_site_config(
 		doc.default_currency = default_currency.strip().upper()[:6]
 	if default_scope is not None:
 		doc.default_scope = "Personal" if default_scope.strip().lower() == "personal" else "Business"
+	if tax_country is not None and tax_country.strip().upper() in {"ZM", "ZA", "KE", "GB", "US", "NONE"}:
+		doc.tax_country = tax_country.strip().upper()
 	if team_visibility is not None:
 		doc.team_visibility = "everyone" if team_visibility.strip().lower() == "everyone" else "own_only"
 	if ai_mode is not None:
@@ -1302,6 +1308,7 @@ def _accounting_row(doc, target: str) -> dict:
 		"bill_no": doc.name,
 		"currency": cur,
 		"expense_category": doc.category or "Uncategorized",
+		"tax_id": getattr(doc, "tax_id", None) or "",
 		"tax_amount": round(flt(doc.tax_amount), 2),
 		"grand_total": round(flt(doc.total), 2),
 		"scope": "personal" if doc.scope == "Personal" else "business",
@@ -1317,7 +1324,7 @@ def _build_accounting_csv(docs: list, target: str) -> str:
 	if target == "Expense Claim":
 		cols = ["fi_receipt", "posting_date", "expense_type", "description", "amount", "currency", "sanctioned_amount", "merchant"]
 	else:
-		cols = ["fi_receipt", "supplier", "posting_date", "bill_no", "currency", "expense_category", "tax_amount", "grand_total", "scope"]
+		cols = ["fi_receipt", "supplier", "posting_date", "bill_no", "currency", "expense_category", "tax_id", "tax_amount", "grand_total", "scope"]
 	w.writerow(cols)
 	for d in docs:
 		row = _accounting_row(d, target)
@@ -1370,6 +1377,7 @@ def _apply_record(doc, data: dict, include_status: bool = True, include_asset: b
 		("paymentMethod", "payment_method"),
 		("notes", "notes"),
 		("ocrText", "ocr_text"),
+		("taxId", "tax_id"),
 	):
 		if key in data and data[key] is not None:
 			doc.set(field, data[key])
@@ -1484,6 +1492,7 @@ def to_record(doc) -> dict:
 		"currency": doc.currency or "ZMW",
 		"subtotal": doc.subtotal if doc.subtotal else None,
 		"taxAmount": doc.tax_amount if doc.tax_amount else None,
+		"taxId": getattr(doc, "tax_id", None) or None,
 		"total": doc.total if doc.total else None,
 		"category": doc.category or "Uncategorized",
 		"paymentMethod": doc.payment_method or "",

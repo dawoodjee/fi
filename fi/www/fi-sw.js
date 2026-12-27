@@ -1,5 +1,5 @@
 // Fi Management Web App Service Worker (offline-first shell caching)
-const CACHE_NAME = "fi-web-v0.6.0";
+const CACHE_NAME = "fi-web-v0.7.0";
 const PRECACHE = ["/manage", "/assets/fi/web/fi-web.js", "/assets/fi/logo.svg"];
 
 self.addEventListener("install", (event) => {
