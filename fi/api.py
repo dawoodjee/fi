@@ -67,7 +67,14 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.7.2", "status": "ok", "site": get_url()}
+	return {
+		"app": "fi",
+		"version": "0.7.3",
+		"status": "ok",
+		"site": get_url(),
+		"release_url": "https://github.com/dawoodjee/fi-app/releases/latest",
+		"release_notes": "Responsive refresh, auto-verified scans, update indicator & What's New modal.",
+	}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -750,8 +757,20 @@ def upload_receipt(payload, image_base64: str | None = None, device: str | None 
 		doc.client_id = client_id
 
 	_apply_record(doc, data, include_status=not existing)
-	if data.get("userCorrected") and (doc.merchant or "").strip() and flt(doc.total) > 0 and doc.status in {"Captured", "Ready for AI"}:
-		doc.status = "Extracted"
+	if (doc.merchant or "").strip() and flt(doc.total) > 0 and doc.status in {"Captured", "Ready for AI"}:
+		try:
+			_cfg = frappe.get_single(SETTINGS_DOCTYPE)
+			_ai_mode = (getattr(_cfg, "ai_mode", None) or "shared_mcp").strip().lower()
+			_has_key = bool((getattr(_cfg, "ai_api_key", None) or "").strip())
+		except Exception:
+			_ai_mode, _has_key = "shared_mcp", False
+		if (
+			data.get("userCorrected")
+			or flt(data.get("confidenceScore")) >= 0.70
+			or _ai_mode != "server_api"
+			or not _has_key
+		):
+			doc.status = "Extracted"
 	if device:
 		doc.device = device[:140]
 
@@ -787,6 +806,28 @@ def upload_receipt(payload, image_base64: str | None = None, device: str | None 
 			pass
 
 	return to_record(doc.reload() or doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def reconcile_ready_receipts():
+	"""Promote existing Ready for AI receipts that already have merchant + total > 0 to Extracted."""
+	roles = set(frappe.get_roles())
+	if "System Manager" not in roles and frappe.session.user != "Administrator":
+		frappe.throw(_("Only System Managers can reconcile receipts."), frappe.PermissionError)
+	rows = frappe.get_all(
+		DOCTYPE,
+		filters={"status": ["in", ["Captured", "Ready for AI"]]},
+		fields=["name", "merchant", "total"],
+		limit_page_length=500,
+	)
+	updated = []
+	for row in rows:
+		if (row.merchant or "").strip() and flt(row.total) > 0:
+			frappe.db.set_value(DOCTYPE, row.name, "status", "Extracted", update_modified=False)
+			updated.append(row.name)
+	if updated:
+		frappe.db.commit()
+	return {"updated": updated, "count": len(updated)}
 
 
 @frappe.whitelist(methods=["POST", "GET"])
