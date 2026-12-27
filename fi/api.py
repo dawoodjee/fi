@@ -69,11 +69,12 @@ DEFAULT_CATEGORIES = [
 def ping():
 	return {
 		"app": "fi",
-		"version": "0.7.3",
+		"version": "0.8.0",
 		"status": "ok",
 		"site": get_url(),
 		"release_url": "https://github.com/dawoodjee/fi-app/releases/latest",
-		"release_notes": "Responsive refresh, auto-verified scans, update indicator & What's New modal.",
+		"apk_url": "https://github.com/dawoodjee/fi-app/releases/latest/download/fi-android.apk",
+		"release_notes": "On-device tiny LLM models, direct Android APK updates, Needs Review queue, Share-to-Fi PDFs, Splits, Vendor Merge & blur/glare guard.",
 	}
 
 
@@ -806,6 +807,41 @@ def upload_receipt(payload, image_base64: str | None = None, device: str | None 
 			pass
 
 	return to_record(doc.reload() or doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def merge_vendors(source_merchants_json: str, target_merchant: str):
+	"""Normalize matching Fi Receipt merchant names to target_merchant and save VendorRule entries."""
+	target = (target_merchant or "").strip()
+	if not target:
+		frappe.throw(_("target_merchant is required."))
+	try:
+		sources = json.loads(source_merchants_json) if isinstance(source_merchants_json, str) else source_merchants_json
+	except Exception:
+		sources = []
+	if not isinstance(sources, list):
+		sources = []
+	norm_sources = {" ".join(str(s).lower().split()) for s in sources if str(s).strip()}
+	if not norm_sources:
+		return {"updated": 0, "target": target}
+
+	can_all = _can_access_all_team_receipts(frappe.session.user, for_write=True)
+	filters = {} if can_all else {"owner": frappe.session.user}
+	rows = frappe.get_all(DOCTYPE, filters=filters, fields=["name", "merchant", "category", "scope", "currency"], limit_page_length=1000)
+	updated = 0
+	for row in rows:
+		norm_m = " ".join((row.merchant or "").lower().split())
+		if norm_m in norm_sources and (row.merchant or "").strip() != target:
+			frappe.db.set_value(DOCTYPE, row.name, "merchant", target, update_modified=False)
+			updated += 1
+	for src in norm_sources:
+		try:
+			_upsert_vendor_rule(raw_merchant=src, corrected_merchant=target)
+		except Exception:
+			pass
+	if updated:
+		frappe.db.commit()
+	return {"updated": updated, "target": target}
 
 
 @frappe.whitelist(methods=["POST"])
