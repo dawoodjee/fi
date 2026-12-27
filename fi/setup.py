@@ -13,6 +13,7 @@ def apply_branding():
 				"app_logo": LOGO_URL,
 				"banner_image": LOGO_URL,
 				"favicon": LOGO_URL,
+				"home_page": "index",
 			},
 		),
 	):

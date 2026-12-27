@@ -6,6 +6,7 @@
  "field_order": [
   "section_workspace",
   "company_name",
+  "workspace_stage",
   "setup_completed",
   "column_break_defaults",
   "default_currency",
@@ -16,7 +17,11 @@
   "ai_mode",
   "ai_provider",
   "ai_model",
-  "ai_api_key"
+  "ai_api_key",
+  "section_customization",
+  "categories_json",
+  "budgets_json",
+  "training_rules_json"
  ],
  "fields": [
   {
@@ -28,6 +33,14 @@
    "fieldname": "company_name",
    "fieldtype": "Data",
    "label": "Company Name"
+  },
+  {
+   "default": "pilot",
+   "description": "pilot: company name can be changed freely. live: company name is locked against accidental changes.",
+   "fieldname": "workspace_stage",
+   "fieldtype": "Select",
+   "label": "Workspace Stage",
+   "options": "pilot\nlive"
   },
   {
    "default": "0",
@@ -98,6 +111,26 @@
    "fieldname": "ai_api_key",
    "fieldtype": "Password",
    "label": "Server AI API Key"
+  },
+  {
+   "fieldname": "section_customization",
+   "fieldtype": "Section Break",
+   "label": "Categories, Budgets & Learning"
+  },
+  {
+   "fieldname": "categories_json",
+   "fieldtype": "Long Text",
+   "label": "Custom Categories JSON"
+  },
+  {
+   "fieldname": "budgets_json",
+   "fieldtype": "Long Text",
+   "label": "Budgets JSON"
+  },
+  {
+   "fieldname": "training_rules_json",
+   "fieldtype": "Long Text",
+   "label": "Learned Vendor & Correction Rules JSON"
   }
  ],
  "issingle": 1,

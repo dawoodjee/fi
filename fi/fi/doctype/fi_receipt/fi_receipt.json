@@ -26,6 +26,11 @@
   "section_notes",
   "notes",
   "ocr_text",
+  "section_quality",
+  "is_handwritten",
+  "confidence_score",
+  "uncertain_fields",
+  "user_corrected",
   "section_image",
   "image",
   "image_preview",
@@ -168,6 +173,35 @@
    "fieldname": "ocr_text",
    "fieldtype": "Long Text",
    "label": "On-Device OCR Transcript"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "section_quality",
+   "fieldtype": "Section Break",
+   "label": "Quality & Corrections"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_handwritten",
+   "fieldtype": "Check",
+   "label": "Handwritten"
+  },
+  {
+   "fieldname": "confidence_score",
+   "fieldtype": "Float",
+   "label": "Confidence Score",
+   "precision": "3"
+  },
+  {
+   "fieldname": "uncertain_fields",
+   "fieldtype": "Small Text",
+   "label": "Uncertain Fields JSON"
+  },
+  {
+   "default": "0",
+   "fieldname": "user_corrected",
+   "fieldtype": "Check",
+   "label": "User Corrected"
   },
   {
    "fieldname": "section_image",

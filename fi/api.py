@@ -46,6 +46,19 @@ COMMON_WEBMAIL_DOMAINS = {
 }
 
 
+DEFAULT_CATEGORIES = [
+	"Meals & Supplies",
+	"Transport & Travel",
+	"Software & Tools",
+	"Office & Equipment",
+	"Groceries",
+	"Utilities & Internet",
+	"Professional Services",
+	"Health",
+	"Uncategorized",
+]
+
+
 # ---------------------------------------------------------------------------
 # Health, Profile, Roles & Auth
 # ---------------------------------------------------------------------------
@@ -53,7 +66,7 @@ COMMON_WEBMAIL_DOMAINS = {
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.2.0", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.3.0.0", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -92,9 +105,56 @@ def _ensure_api_credentials(user: str) -> tuple[str, str]:
 	return user_doc.api_key, api_secret
 
 
+def _parse_categories(raw: str | None) -> list[str]:
+	if not raw:
+		return list(DEFAULT_CATEGORIES)
+	try:
+		parsed = json.loads(raw)
+		if isinstance(parsed, list):
+			cleaned: list[str] = []
+			seen: set[str] = set()
+			for item in parsed:
+				s = str(item or "").strip()
+				if s and s.lower() not in seen:
+					seen.add(s.lower())
+					cleaned.append(s)
+			if cleaned:
+				if "uncategorized" not in seen:
+					cleaned.append("Uncategorized")
+				return cleaned
+	except Exception:
+		pass
+	return list(DEFAULT_CATEGORIES)
+
+
+def _parse_budgets(raw: str | None) -> dict:
+	if not raw:
+		return {}
+	try:
+		parsed = json.loads(raw)
+		if isinstance(parsed, dict):
+			return parsed
+	except Exception:
+		pass
+	return {}
+
+
+def _parse_vendor_rules(raw: str | None) -> list[dict]:
+	if not raw:
+		return []
+	try:
+		parsed = json.loads(raw)
+		if isinstance(parsed, list):
+			return [r for r in parsed if isinstance(r, dict) and r.get("pattern")]
+	except Exception:
+		pass
+	return []
+
+
 def _get_fi_settings_dict() -> dict:
 	defaults = {
 		"company_name": "",
+		"workspace_stage": "pilot",
 		"setup_completed": False,
 		"default_currency": "ZMW",
 		"default_scope": "business",
@@ -103,17 +163,22 @@ def _get_fi_settings_dict() -> dict:
 		"ai_provider": "gemini",
 		"ai_model": "gemini-2.5-flash",
 		"has_server_ai_key": False,
+		"categories": list(DEFAULT_CATEGORIES),
+		"budgets": {},
+		"vendor_rules": [],
 	}
 	if not frappe.db.exists("DocType", SETTINGS_DOCTYPE):
 		return defaults
 	try:
 		doc = frappe.get_single(SETTINGS_DOCTYPE)
 		raw_scope = (getattr(doc, "default_scope", None) or "Business").lower()
+		raw_stage = (getattr(doc, "workspace_stage", None) or "pilot").strip().lower()
 		has_key = bool(
 			get_decrypted_password(SETTINGS_DOCTYPE, SETTINGS_DOCTYPE, "ai_api_key", raise_exception=False)
 		)
 		return {
 			"company_name": (getattr(doc, "company_name", None) or "").strip(),
+			"workspace_stage": "live" if raw_stage == "live" else "pilot",
 			"setup_completed": bool(cint(getattr(doc, "setup_completed", 0))),
 			"default_currency": ((getattr(doc, "default_currency", None) or "ZMW").strip().upper() or "ZMW"),
 			"default_scope": "personal" if raw_scope == "personal" else "business",
@@ -124,6 +189,9 @@ def _get_fi_settings_dict() -> dict:
 			"ai_provider": (getattr(doc, "ai_provider", None) or "gemini").strip().lower(),
 			"ai_model": (getattr(doc, "ai_model", None) or "gemini-2.5-flash").strip(),
 			"has_server_ai_key": has_key,
+			"categories": _parse_categories(getattr(doc, "categories_json", None)),
+			"budgets": _parse_budgets(getattr(doc, "budgets_json", None)),
+			"vendor_rules": _parse_vendor_rules(getattr(doc, "training_rules_json", None))[:200],
 		}
 	except Exception:
 		return defaults
@@ -207,6 +275,7 @@ def _build_profile_payload(user: str) -> dict:
 		"is_system_manager": is_sys_mgr,
 		"is_admin": is_admin,
 		"company_name": effective_company,
+		"workspace_stage": settings["workspace_stage"],
 		"suggested_companies": suggested,
 		"setup_completed": settings["setup_completed"],
 		"default_currency": settings["default_currency"],
@@ -216,6 +285,9 @@ def _build_profile_payload(user: str) -> dict:
 		"ai_provider": settings["ai_provider"],
 		"ai_model": settings["ai_model"],
 		"has_server_ai_key": settings["has_server_ai_key"],
+		"categories": settings["categories"],
+		"budgets": settings["budgets"],
+		"vendor_rules": settings["vendor_rules"],
 	}
 
 
@@ -237,6 +309,7 @@ def me():
 @frappe.whitelist(methods=["POST"])
 def update_site_config(
 	company_name: str | None = None,
+	workspace_stage: str | None = None,
 	default_currency: str | None = None,
 	default_scope: str | None = None,
 	team_visibility: str | None = None,
@@ -244,14 +317,28 @@ def update_site_config(
 	ai_provider: str | None = None,
 	ai_model: str | None = None,
 	ai_api_key: str | None = None,
+	categories_json: str | None = None,
+	budgets_json: str | None = None,
 ):
 	"""Update workspace settings (System Manager only)."""
 	if "System Manager" not in frappe.get_roles():
 		frappe.throw(_("Only System Managers can update workspace settings."), frappe.PermissionError)
 
 	doc = frappe.get_single(SETTINGS_DOCTYPE)
+	current_stage = (getattr(doc, "workspace_stage", None) or "pilot").strip().lower()
+	next_stage = current_stage
+	if workspace_stage is not None and workspace_stage.strip().lower() in {"pilot", "live"}:
+		next_stage = workspace_stage.strip().lower()
+		doc.workspace_stage = next_stage
+
 	if company_name is not None and company_name.strip():
-		doc.company_name = company_name.strip()
+		incoming_name = company_name.strip()
+		# Allow changing company name freely while in pilot (or when switching back to pilot).
+		if current_stage != "live" or next_stage == "pilot" or not (doc.company_name or "").strip():
+			doc.company_name = incoming_name
+		elif incoming_name != (doc.company_name or "").strip():
+			frappe.throw(_("Company name is locked in Live mode. Switch back to Pilot to change it."))
+
 	if default_currency is not None and default_currency.strip():
 		doc.default_currency = default_currency.strip().upper()[:6]
 	if default_scope is not None:
@@ -266,6 +353,12 @@ def update_site_config(
 		doc.ai_model = ai_model.strip()
 	if ai_api_key is not None and ai_api_key.strip():
 		doc.ai_api_key = ai_api_key.strip()
+	if categories_json is not None:
+		cats = _parse_categories(categories_json)
+		doc.categories_json = json.dumps(cats)
+	if budgets_json is not None:
+		budgets = _parse_budgets(budgets_json)
+		doc.budgets_json = json.dumps(budgets)
 
 	doc.setup_completed = 1
 	doc.save(ignore_permissions=True)
@@ -273,6 +366,201 @@ def update_site_config(
 	frappe.clear_cache()
 
 	return _build_profile_payload(frappe.session.user)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_budgets_and_categories(
+	categories_json: str | None = None,
+	budgets_json: str | None = None,
+):
+	"""Save workspace categories and/or monthly budgets."""
+	if not frappe.db.exists("DocType", SETTINGS_DOCTYPE):
+		frappe.throw(_("Fi Settings is not installed."))
+	doc = frappe.get_single(SETTINGS_DOCTYPE)
+	if categories_json is not None:
+		cats = _parse_categories(categories_json)
+		doc.categories_json = json.dumps(cats)
+	if budgets_json is not None:
+		budgets = _parse_budgets(budgets_json)
+		doc.budgets_json = json.dumps(budgets)
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+	frappe.clear_cache()
+	return _build_profile_payload(frappe.session.user)
+
+
+def _upsert_vendor_rule(
+	raw_merchant: str = "",
+	corrected_merchant: str = "",
+	category: str = "",
+	scope: str = "",
+	currency: str = "",
+	ocr_snippet: str = "",
+	field_diffs: str = "",
+) -> list[dict]:
+	if not frappe.db.exists("DocType", SETTINGS_DOCTYPE):
+		return []
+	doc = frappe.get_single(SETTINGS_DOCTYPE)
+	rules = _parse_vendor_rules(getattr(doc, "training_rules_json", None))
+
+	clean_merch = (corrected_merchant or "").strip()
+	raw_key = (raw_merchant or clean_merch or "").strip().lower()
+	if not raw_key and ocr_snippet:
+		first_line = next((ln.strip() for ln in ocr_snippet.splitlines() if len(ln.strip()) >= 3), "")
+		raw_key = first_line[:60].lower()
+	if not raw_key:
+		return rules
+
+	now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+	target_scope = "personal" if (scope or "").strip().lower() == "personal" else ("business" if (scope or "").strip().lower() == "business" else "")
+	clean_cat = (category or "").strip()
+	clean_cur = (currency or "").strip().upper()[:6]
+
+	existing = next((r for r in rules if str(r.get("pattern") or "").lower() == raw_key), None)
+	if existing:
+		existing["count"] = cint(existing.get("count") or 1) + 1
+		if clean_merch:
+			existing["merchant"] = clean_merch
+		if clean_cat and clean_cat != "Uncategorized":
+			existing["category"] = clean_cat
+		if target_scope:
+			existing["scope"] = target_scope
+		if clean_cur:
+			existing["currency"] = clean_cur
+		if ocr_snippet:
+			existing["ocrSnippet"] = ocr_snippet[:240]
+		if field_diffs:
+			existing["fieldDiffs"] = field_diffs[:240]
+		existing["updatedAt"] = now_iso
+	else:
+		rules.insert(
+			0,
+			{
+				"pattern": raw_key[:80],
+				"merchant": clean_merch or raw_merchant.strip(),
+				"category": clean_cat or "Uncategorized",
+				"scope": target_scope or "business",
+				"currency": clean_cur or "ZMW",
+				"ocrSnippet": (ocr_snippet or "")[:240],
+				"fieldDiffs": (field_diffs or "")[:240],
+				"count": 1,
+				"updatedAt": now_iso,
+			},
+		)
+
+	rules.sort(key=lambda r: (str(r.get("updatedAt") or ""), cint(r.get("count") or 1)), reverse=True)
+	rules = rules[:250]
+	doc.training_rules_json = json.dumps(rules)
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+	return rules
+
+
+@frappe.whitelist(methods=["POST"])
+def record_correction(
+	raw_merchant: str = "",
+	corrected_merchant: str = "",
+	category: str = "",
+	scope: str = "",
+	currency: str = "",
+	ocr_snippet: str = "",
+	field_diffs: str = "",
+	receipt_id: str = "",
+):
+	"""Store a user correction as training data for on-device rules, Server AI, and MCP prompts."""
+	rules = _upsert_vendor_rule(
+		raw_merchant=raw_merchant,
+		corrected_merchant=corrected_merchant,
+		category=category,
+		scope=scope,
+		currency=currency,
+		ocr_snippet=ocr_snippet,
+		field_diffs=field_diffs,
+	)
+	if receipt_id:
+		existing = frappe.db.get_value(DOCTYPE, {"client_id": str(receipt_id).upper()})
+		if existing:
+			frappe.db.set_value(DOCTYPE, existing, "user_corrected", 1)
+			frappe.db.commit()
+	return {"saved": True, "vendor_rules": rules[:200]}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def price_comparison(query: str | None = None, currency: str | None = None, limit: int = 100):
+	"""Aggregate unit prices across accessible receipts for price comparison."""
+	filters: dict = {}
+	if currency and currency.strip() and currency.strip().upper() != "ALL":
+		filters["currency"] = currency.strip().upper()
+	can_view_all = _can_access_all_team_receipts(frappe.session.user, for_write=False)
+	if not can_view_all:
+		filters["owner"] = frappe.session.user
+
+	names = frappe.get_all(
+		DOCTYPE,
+		filters=filters,
+		pluck="name",
+		order_by="transaction_date desc, creation desc",
+		limit_page_length=min(cint(limit) or 100, 300),
+	)
+	needle = (query or "").strip().lower()
+	grouped: dict[tuple[str, str], dict] = {}
+
+	for name in names:
+		doc = frappe.get_doc(DOCTYPE, name)
+		cur = (doc.currency or "ZMW").strip().upper()
+		merch = (doc.merchant or "").strip() or doc.name
+		tx_date = str(doc.transaction_date or doc.creation)[:10]
+		for row in (doc.items or []):
+			desc = (row.description or "").strip()
+			if not desc:
+				continue
+			qty = flt(row.quantity) or 1.0
+			unit_price = flt(row.unit_price) or (flt(row.amount) / qty if qty else 0.0)
+			if unit_price <= 0:
+				continue
+			norm = " ".join(desc.lower().split())
+			if needle and needle not in norm and needle not in merch.lower():
+				continue
+			key = (norm, cur)
+			entry = grouped.setdefault(
+				key,
+				{"displayName": desc, "normalizedName": norm, "currency": cur, "observations": []},
+			)
+			entry["observations"].append(
+				{
+					"merchant": merch,
+					"unitPrice": round(unit_price, 2),
+					"quantity": round(qty, 2),
+					"currency": cur,
+					"date": tx_date,
+					"receiptName": doc.name,
+				}
+			)
+
+	results = []
+	for entry in grouped.values():
+		obs = sorted(entry["observations"], key=lambda o: o["date"], reverse=True)
+		prices = [o["unitPrice"] for o in obs]
+		lowest_obs = min(obs, key=lambda o: o["unitPrice"])
+		latest_obs = obs[0]
+		results.append(
+			{
+				"normalizedName": entry["normalizedName"],
+				"displayName": entry["displayName"],
+				"currency": entry["currency"],
+				"lowestUnitPrice": lowest_obs["unitPrice"],
+				"lowestMerchant": lowest_obs["merchant"],
+				"highestUnitPrice": max(prices),
+				"latestUnitPrice": latest_obs["unitPrice"],
+				"latestMerchant": latest_obs["merchant"],
+				"averageUnitPrice": round(sum(prices) / len(prices), 2),
+				"observationCount": len(obs),
+				"observations": obs[:10],
+			}
+		)
+
+	results.sort(key=lambda r: (r["observationCount"], r["displayName"]), reverse=True)
+	return results[:100]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -406,6 +694,19 @@ def upload_receipt(payload, image_base64: str | None = None, device: str | None 
 		doc.save(ignore_permissions=_can_access_all_team_receipts(frappe.session.user, for_write=True))
 	else:
 		doc.insert()
+
+	if data.get("userCorrected") and (data.get("merchant") or "").strip():
+		try:
+			_upsert_vendor_rule(
+				raw_merchant=str(data.get("merchant") or ""),
+				corrected_merchant=str(data.get("merchant") or ""),
+				category=str(data.get("category") or ""),
+				scope=str(data.get("scope") or ""),
+				currency=str(data.get("currency") or ""),
+				ocr_snippet=str(data.get("ocrText") or "")[:240],
+			)
+		except Exception:
+			pass
 
 	attached_new_image = False
 	if image_base64 and not doc.image:
@@ -546,6 +847,15 @@ def _apply_record(doc, data: dict, include_status: bool = True, include_asset: b
 	if data.get("transactionDate"):
 		doc.transaction_date = getdate(str(data["transactionDate"])[:10])
 
+	if "isHandwritten" in data:
+		doc.is_handwritten = 1 if data.get("isHandwritten") else 0
+	if "confidenceScore" in data and data.get("confidenceScore") is not None:
+		doc.confidence_score = flt(data.get("confidenceScore"))
+	if "uncertainFields" in data and isinstance(data.get("uncertainFields"), list):
+		doc.uncertain_fields = json.dumps([str(x) for x in data.get("uncertainFields") if x])
+	if "userCorrected" in data:
+		doc.user_corrected = 1 if data.get("userCorrected") else 0
+
 	if isinstance(data.get("lineItems"), list) and (data["lineItems"] or not include_asset):
 		doc.set("items", [])
 		for item in data["lineItems"]:
@@ -611,6 +921,16 @@ def to_record(doc) -> dict:
 	has_asset = bool(doc.filename or doc.compressed_bytes)
 	owner = doc.owner or ""
 	owner_full = frappe.db.get_value("User", owner, "full_name") or owner if owner else ""
+	uncertain_list: list[str] = []
+	raw_uncertain = getattr(doc, "uncertain_fields", None)
+	if raw_uncertain:
+		try:
+			parsed_u = json.loads(raw_uncertain)
+			if isinstance(parsed_u, list):
+				uncertain_list = [str(x) for x in parsed_u if x]
+		except Exception:
+			uncertain_list = []
+	conf_val = getattr(doc, "confidence_score", None)
 	return {
 		"id": (doc.client_id or str(uuid.uuid5(uuid.NAMESPACE_URL, doc.name))).upper(),
 		"documentType": "invoice" if doc.document_type == "Invoice" else "receipt",
@@ -628,6 +948,10 @@ def to_record(doc) -> dict:
 		"ocrText": doc.ocr_text or None,
 		"owner": owner or None,
 		"ownerFullName": owner_full or None,
+		"isHandwritten": bool(cint(getattr(doc, "is_handwritten", 0))),
+		"confidenceScore": flt(conf_val) if conf_val else None,
+		"uncertainFields": uncertain_list,
+		"userCorrected": bool(cint(getattr(doc, "user_corrected", 0))),
 		"lineItems": [
 			{
 				"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc.name}/{row.name}")).upper(),

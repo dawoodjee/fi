@@ -83,7 +83,32 @@ def extract_receipt_job(receipt_name: str) -> None:
 		provider = (getattr(settings, "ai_provider", None) or "gemini").lower()
 		model = (getattr(settings, "ai_model", None) or "").strip()
 
-		text_prompt = PROMPT
+		from fi.api import _apply_record, _parse_categories, _parse_vendor_rules
+
+		categories = _parse_categories(getattr(settings, "categories_json", None))
+		vendor_rules = _parse_vendor_rules(getattr(settings, "training_rules_json", None))[:15]
+
+		text_prompt = (
+			"Extract structured data from this receipt or invoice image and return ONLY a valid JSON object "
+			"with keys: merchant (string), transactionDate (YYYY-MM-DD), currency (3-letter ISO code), "
+			"subtotal (number or null), taxAmount (number or null), total (number or null), "
+			f"category (one of: {', '.join(categories)}), paymentMethod (string), "
+			"documentType ('receipt' or 'invoice'), isHandwritten (boolean), uncertainFields (array of field names you are unsure about), "
+			"and lineItems (array of objects with description, quantity, unitPrice, amount). "
+			"Do not wrap in markdown fences."
+		)
+		if getattr(doc, "is_handwritten", 0) or getattr(doc, "image_filter", "") == "enhanced":
+			text_prompt += (
+				"\n\nNOTE: This document may contain handwritten text or faint pen/pencil ink. "
+				"Read every digit and decimal point very carefully, double-check line-item math against the total, "
+				"and list any ambiguous fields in `uncertainFields`."
+			)
+		if vendor_rules:
+			examples = [
+				f"- '{r.get('pattern')}' -> merchant='{r.get('merchant')}', category='{r.get('category')}', scope='{r.get('scope')}', currency='{r.get('currency')}'"
+				for r in vendor_rules
+			]
+			text_prompt += "\n\nApply these learned user correction rules when matching a vendor:\n" + "\n".join(examples)
 		if doc.ocr_text:
 			text_prompt += f"\n\nCross-check against this on-device OCR transcript:\n{doc.ocr_text[:4000]}"
 
@@ -98,8 +123,6 @@ def extract_receipt_job(receipt_name: str) -> None:
 		if not parsed:
 			frappe.log_error(raw_text[:2000], f"Fi Server AI Parse Failed ({receipt_name})")
 			return
-
-		from fi.api import _apply_record
 
 		_apply_record(doc, parsed, include_status=False, include_asset=False)
 		doc.status = "Extracted"
