@@ -18,6 +18,11 @@
   "ai_provider",
   "ai_model",
   "ai_api_key",
+  "section_erpnext",
+  "erpnext_url",
+  "erpnext_company",
+  "erpnext_api_key",
+  "erpnext_api_secret",
   "section_customization",
   "categories_json",
   "budgets_json",
@@ -111,6 +116,32 @@
    "fieldname": "ai_api_key",
    "fieldtype": "Password",
    "label": "Server AI API Key"
+  },
+  {
+   "fieldname": "section_erpnext",
+   "fieldtype": "Section Break",
+   "label": "ERPNext Destination"
+  },
+  {
+   "description": "Optional external ERPNext / Frappe site URL where verified receipts are promoted (e.g. https://erp.example.com).",
+   "fieldname": "erpnext_url",
+   "fieldtype": "Data",
+   "label": "ERPNext Site URL"
+  },
+  {
+   "fieldname": "erpnext_company",
+   "fieldtype": "Data",
+   "label": "ERPNext Company"
+  },
+  {
+   "fieldname": "erpnext_api_key",
+   "fieldtype": "Data",
+   "label": "ERPNext API Key"
+  },
+  {
+   "fieldname": "erpnext_api_secret",
+   "fieldtype": "Password",
+   "label": "ERPNext API Secret"
   },
   {
    "fieldname": "section_customization",

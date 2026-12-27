@@ -67,7 +67,7 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.5.0", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.5.1", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -164,6 +164,9 @@ def _get_fi_settings_dict() -> dict:
 		"ai_provider": "gemini",
 		"ai_model": "gemini-2.5-flash",
 		"has_server_ai_key": False,
+		"erpnext_url": "",
+		"erpnext_company": "",
+		"has_erpnext_credentials": False,
 		"categories": list(DEFAULT_CATEGORIES),
 		"budgets": {},
 		"vendor_rules": [],
@@ -177,6 +180,8 @@ def _get_fi_settings_dict() -> dict:
 		has_key = bool(
 			get_decrypted_password(SETTINGS_DOCTYPE, SETTINGS_DOCTYPE, "ai_api_key", raise_exception=False)
 		)
+		erp_key = (getattr(doc, "erpnext_api_key", None) or "").strip()
+		erp_secret = get_decrypted_password(SETTINGS_DOCTYPE, SETTINGS_DOCTYPE, "erpnext_api_secret", raise_exception=False)
 		return {
 			"company_name": (getattr(doc, "company_name", None) or "").strip(),
 			"workspace_stage": "live" if raw_stage == "live" else "pilot",
@@ -190,6 +195,9 @@ def _get_fi_settings_dict() -> dict:
 			"ai_provider": (getattr(doc, "ai_provider", None) or "gemini").strip().lower(),
 			"ai_model": (getattr(doc, "ai_model", None) or "gemini-2.5-flash").strip(),
 			"has_server_ai_key": has_key,
+			"erpnext_url": (getattr(doc, "erpnext_url", None) or "").strip().rstrip("/"),
+			"erpnext_company": (getattr(doc, "erpnext_company", None) or "").strip(),
+			"has_erpnext_credentials": bool(erp_key and erp_secret),
 			"categories": _parse_categories(getattr(doc, "categories_json", None)),
 			"budgets": _parse_budgets(getattr(doc, "budgets_json", None)),
 			"vendor_rules": _parse_vendor_rules(getattr(doc, "training_rules_json", None))[:200],
@@ -286,6 +294,9 @@ def _build_profile_payload(user: str) -> dict:
 		"ai_provider": settings["ai_provider"],
 		"ai_model": settings["ai_model"],
 		"has_server_ai_key": settings["has_server_ai_key"],
+		"erpnext_url": settings["erpnext_url"],
+		"erpnext_company": settings["erpnext_company"],
+		"has_erpnext_credentials": settings["has_erpnext_credentials"],
 		"categories": settings["categories"],
 		"budgets": settings["budgets"],
 		"vendor_rules": settings["vendor_rules"],
@@ -318,6 +329,10 @@ def update_site_config(
 	ai_provider: str | None = None,
 	ai_model: str | None = None,
 	ai_api_key: str | None = None,
+	erpnext_url: str | None = None,
+	erpnext_company: str | None = None,
+	erpnext_api_key: str | None = None,
+	erpnext_api_secret: str | None = None,
 	categories_json: str | None = None,
 	budgets_json: str | None = None,
 ):
@@ -354,6 +369,17 @@ def update_site_config(
 		doc.ai_model = ai_model.strip()
 	if ai_api_key is not None and ai_api_key.strip():
 		doc.ai_api_key = ai_api_key.strip()
+	if erpnext_url is not None:
+		raw_erp = erpnext_url.strip().rstrip("/")
+		if raw_erp and not raw_erp.startswith(("http://", "https://")):
+			raw_erp = f"https://{raw_erp}"
+		doc.erpnext_url = raw_erp
+	if erpnext_company is not None:
+		doc.erpnext_company = erpnext_company.strip()
+	if erpnext_api_key is not None and erpnext_api_key.strip():
+		doc.erpnext_api_key = erpnext_api_key.strip()
+	if erpnext_api_secret is not None and erpnext_api_secret.strip():
+		doc.erpnext_api_secret = erpnext_api_secret.strip()
 	if categories_json is not None:
 		cats = _parse_categories(categories_json)
 		doc.categories_json = json.dumps(cats)
@@ -831,6 +857,52 @@ def delete_receipt(name: str | None = None, client_id: str | None = None):
 	return {"deleted": True, "name": deleted_name}
 
 
+def _normalize_external_url(raw: str | None) -> str:
+	url = (raw or "").strip().rstrip("/")
+	if url and not url.startswith(("http://", "https://")):
+		url = f"https://{url}"
+	return url
+
+
+def _remote_erpnext_request(url: str, api_key: str, api_secret: str, method: str = "GET", payload: dict | None = None) -> dict:
+	import urllib.error
+	import urllib.request
+
+	headers = {
+		"Accept": "application/json",
+		"Authorization": f"token {api_key}:{api_secret}",
+	}
+	data = None
+	if payload is not None:
+		headers["Content-Type"] = "application/json; charset=utf-8"
+		data = json.dumps(payload).encode("utf-8")
+	req = urllib.request.Request(url, data=data, headers=headers, method=method)
+	try:
+		with urllib.request.urlopen(req, timeout=10) as resp:
+			raw = resp.read().decode("utf-8") or "{}"
+			return json.loads(raw)
+	except urllib.error.HTTPError as err:
+		body = err.read().decode("utf-8", errors="ignore")[:300]
+		frappe.throw(_("ERPNext site error ({0}): {1}").format(err.code, body or err.reason))
+	except Exception as exc:
+		frappe.throw(_("Could not reach ERPNext site: {0}").format(str(exc)))
+
+
+@frappe.whitelist(methods=["POST"])
+def test_erpnext_connection():
+	"""Verify connectivity to the Admin-configured external ERPNext site."""
+	if "System Manager" not in frappe.get_roles():
+		frappe.throw(_("Only System Managers can test ERPNext connections."), frappe.PermissionError)
+	settings_doc = frappe.get_single(SETTINGS_DOCTYPE)
+	erp_url = _normalize_external_url(getattr(settings_doc, "erpnext_url", None))
+	erp_key = (getattr(settings_doc, "erpnext_api_key", None) or "").strip()
+	erp_secret = get_decrypted_password(SETTINGS_DOCTYPE, SETTINGS_DOCTYPE, "erpnext_api_secret", raise_exception=False) or ""
+	if not erp_url or not erp_key or not erp_secret:
+		frappe.throw(_("Save ERPNext URL, API Key, and API Secret first."))
+	res = _remote_erpnext_request(f"{erp_url}/api/method/frappe.auth.get_logged_user", erp_key, erp_secret, method="GET")
+	return {"ok": True, "erpnext_url": erp_url, "user": res.get("message") or ""}
+
+
 @frappe.whitelist(methods=["POST"])
 def promote_receipt(
 	name: str | None = None,
@@ -839,7 +911,7 @@ def promote_receipt(
 	company: str | None = None,
 	employee: str | None = None,
 ):
-	"""Promote a verified Fi Receipt into an ERPNext Purchase Invoice or Expense Claim (or return an ERPNext-ready CSV bundle when ERPNext/HRMS isn't installed)."""
+	"""Promote a verified Fi Receipt to: (1) configured remote ERPNext site, (2) local ERPNext DocType, or (3) ERPNext Data Import CSV bundle."""
 	target = (target_doctype or "Purchase Invoice").strip()
 	if target not in {"Purchase Invoice", "Expense Claim"}:
 		frappe.throw(_("target_doctype must be 'Purchase Invoice' or 'Expense Claim'."))
@@ -858,9 +930,79 @@ def promote_receipt(
 			"receipt": to_record(doc),
 		}
 
+	settings_doc = frappe.get_single(SETTINGS_DOCTYPE) if frappe.db.exists("DocType", SETTINGS_DOCTYPE) else None
+	erp_url = _normalize_external_url(getattr(settings_doc, "erpnext_url", None)) if settings_doc else ""
+	erp_key = (getattr(settings_doc, "erpnext_api_key", None) or "").strip() if settings_doc else ""
+	erp_secret = (
+		get_decrypted_password(SETTINGS_DOCTYPE, SETTINGS_DOCTYPE, "erpnext_api_secret", raise_exception=False) or ""
+		if settings_doc
+		else ""
+	)
+	resolved_company = (
+		company
+		or (getattr(settings_doc, "erpnext_company", None) or "").strip()
+		or (getattr(settings_doc, "company_name", None) or "").strip()
+		or frappe.db.get_default("company")
+	)
+
+	# Priority 1: External Admin-configured ERPNext site
+	if erp_url and erp_key and erp_secret:
+		encoded_target = urllib.parse.quote(target, safe="")
+		if target == "Purchase Invoice":
+			pi_items = [
+				{
+					"item_name": row.description or doc.category or "Expense",
+					"qty": flt(row.quantity) or 1.0,
+					"rate": flt(row.unit_price) or flt(row.amount),
+				}
+				for row in (doc.items or [])
+				if flt(row.amount) > 0
+			] or [
+				{
+					"item_name": f"{doc.merchant or 'Expense'} ({doc.category or 'Uncategorized'})",
+					"qty": 1.0,
+					"rate": flt(doc.total),
+				}
+			]
+			payload = {
+				"supplier": (doc.merchant or "Unknown Supplier").strip(),
+				"company": resolved_company,
+				"posting_date": str(doc.transaction_date or getdate())[:10],
+				"bill_no": doc.name,
+				"currency": (doc.currency or "ZMW").upper(),
+				"items": pi_items,
+			}
+		else:
+			payload = {
+				"employee": employee or doc.owner,
+				"company": resolved_company,
+				"posting_date": str(doc.transaction_date or getdate())[:10],
+				"expenses": [
+					{
+						"expense_date": str(doc.transaction_date or getdate())[:10],
+						"expense_type": doc.category or "Uncategorized",
+						"description": f"{doc.merchant or 'Expense'} ({doc.name})",
+						"amount": flt(doc.total),
+						"sanctioned_amount": flt(doc.total),
+					}
+				],
+			}
+		res = _remote_erpnext_request(f"{erp_url}/api/resource/{encoded_target}", erp_key, erp_secret, method="POST", payload=payload)
+		remote_name = (res.get("data") or {}).get("name") or doc.name
+		doc.db_set("linked_doctype", target)
+		doc.db_set("linked_name", remote_name)
+		doc.db_set("status", "Synced")
+		return {
+			"promoted": True,
+			"mode": "remote_erpnext",
+			"erpnextUrl": erp_url,
+			"linkedDoctype": target,
+			"linkedName": remote_name,
+			"receipt": to_record(doc.reload() or doc),
+		}
+
+	# Priority 2: Local ERPNext/HRMS on the same bench
 	if frappe.db.exists("DocType", target):
-		settings = _get_settings()
-		resolved_company = company or settings.company_name or frappe.db.get_default("company")
 		if target == "Purchase Invoice":
 			supplier_name = (doc.merchant or "Unknown Supplier").strip()
 			if not frappe.db.exists("Supplier", supplier_name):
