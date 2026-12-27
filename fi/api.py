@@ -8,6 +8,7 @@ so iOS, Android (Swift via swift-java) and the desktop MCP server share one cont
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import urllib.parse
 import uuid
@@ -66,7 +67,7 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.3.1", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.4.0", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -724,6 +725,45 @@ def upload_receipt(payload, image_base64: str | None = None, device: str | None 
 	return to_record(doc.reload() or doc)
 
 
+@frappe.whitelist(methods=["POST", "GET"])
+def check_duplicate(
+	image_sha256: str = "",
+	sha256: str = "",
+	merchant: str = "",
+	transaction_date: str = "",
+	total: float = 0.0,
+):
+	"""Check whether a candidate receipt matches an existing one by SHA-256 or merchant+date+total (±1%)."""
+	digest = (image_sha256 or sha256 or "").strip().lower()
+	can_view_all = _can_access_all_team_receipts(frappe.session.user, for_write=False)
+	owner_filter = {} if can_view_all else {"owner": frappe.session.user}
+
+	if digest:
+		existing_name = frappe.db.get_value(DOCTYPE, {**owner_filter, "sha256": digest}, "name")
+		if existing_name:
+			doc = frappe.get_doc(DOCTYPE, existing_name)
+			return {"is_duplicate": True, "reason": "image_sha256", "existing": to_record(doc)}
+
+	norm_merchant = " ".join((merchant or "").lower().split())
+	tx_day = str(transaction_date or "").strip()[:10]
+	target_total = flt(total)
+	if norm_merchant and tx_day and target_total > 0:
+		candidates = frappe.get_all(
+			DOCTYPE,
+			filters={**owner_filter, "transaction_date": tx_day},
+			fields=["name", "merchant", "total"],
+			limit_page_length=100,
+		)
+		tolerance = max(0.01, target_total * 0.01)
+		for row in candidates:
+			row_merchant = " ".join((row.merchant or "").lower().split())
+			if row_merchant == norm_merchant and abs(flt(row.total) - target_total) <= tolerance:
+				doc = frappe.get_doc(DOCTYPE, row.name)
+				return {"is_duplicate": True, "reason": "merchant_date_total", "existing": to_record(doc)}
+
+	return {"is_duplicate": False, "reason": "", "existing": None}
+
+
 @frappe.whitelist(methods=["GET", "POST"])
 def list_receipts(status: str | None = None, limit: int = 100, modified_after: str | None = None):
 	filters: dict = {}
@@ -888,6 +928,9 @@ def _attach_image(doc, image_base64: str, data: dict):
 
 	asset = data.get("asset") or {}
 	file_name = asset.get("filename") or f"{doc.name}.jpg"
+	computed_sha = hashlib.sha256(content).hexdigest()
+	if not doc.sha256:
+		doc.db_set("sha256", computed_sha)
 	file_doc = frappe.get_doc(
 		{
 			"doctype": "File",
