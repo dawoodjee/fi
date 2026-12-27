@@ -67,7 +67,7 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.4.0", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.5.0", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -831,6 +831,200 @@ def delete_receipt(name: str | None = None, client_id: str | None = None):
 	return {"deleted": True, "name": deleted_name}
 
 
+@frappe.whitelist(methods=["POST"])
+def promote_receipt(
+	name: str | None = None,
+	client_id: str | None = None,
+	target_doctype: str = "Purchase Invoice",
+	company: str | None = None,
+	employee: str | None = None,
+):
+	"""Promote a verified Fi Receipt into an ERPNext Purchase Invoice or Expense Claim (or return an ERPNext-ready CSV bundle when ERPNext/HRMS isn't installed)."""
+	target = (target_doctype or "Purchase Invoice").strip()
+	if target not in {"Purchase Invoice", "Expense Claim"}:
+		frappe.throw(_("target_doctype must be 'Purchase Invoice' or 'Expense Claim'."))
+
+	doc = _get_doc(name, client_id)
+	can_write_all = _can_access_all_team_receipts(frappe.session.user, for_write=True)
+	if doc.owner != frappe.session.user and not can_write_all:
+		doc.check_permission("write")
+
+	if doc.linked_doctype and doc.linked_name:
+		return {
+			"promoted": True,
+			"already_promoted": True,
+			"linkedDoctype": doc.linked_doctype,
+			"linkedName": doc.linked_name,
+			"receipt": to_record(doc),
+		}
+
+	if frappe.db.exists("DocType", target):
+		settings = _get_settings()
+		resolved_company = company or settings.company_name or frappe.db.get_default("company")
+		if target == "Purchase Invoice":
+			supplier_name = (doc.merchant or "Unknown Supplier").strip()
+			if not frappe.db.exists("Supplier", supplier_name):
+				sup = frappe.get_doc({"doctype": "Supplier", "supplier_name": supplier_name, "supplier_group": "All Supplier Groups"})
+				sup.insert(ignore_permissions=True)
+				supplier_name = sup.name
+			pi_items = []
+			for row in (doc.items or []):
+				if flt(row.amount) > 0:
+					pi_items.append({
+						"item_name": row.description or doc.category or "Expense",
+						"qty": flt(row.quantity) or 1.0,
+						"rate": flt(row.unit_price) or flt(row.amount),
+					})
+			if not pi_items:
+				pi_items.append({
+					"item_name": f"{doc.merchant or 'Expense'} ({doc.category or 'Uncategorized'})",
+					"qty": 1.0,
+					"rate": flt(doc.total),
+				})
+			pi = frappe.get_doc({
+				"doctype": "Purchase Invoice",
+				"supplier": supplier_name,
+				"company": resolved_company,
+				"posting_date": str(doc.transaction_date or getdate())[:10],
+				"bill_no": doc.name,
+				"currency": (doc.currency or "ZMW").upper(),
+				"items": pi_items,
+			})
+			pi.insert(ignore_permissions=True)
+			doc.db_set("linked_doctype", "Purchase Invoice")
+			doc.db_set("linked_name", pi.name)
+			doc.db_set("status", "Synced")
+			return {
+				"promoted": True,
+				"mode": "erpnext_doc",
+				"linkedDoctype": "Purchase Invoice",
+				"linkedName": pi.name,
+				"receipt": to_record(doc.reload() or doc),
+			}
+		else:
+			emp_name = employee or frappe.db.get_value("Employee", {"user_id": doc.owner}, "name")
+			if not emp_name:
+				frappe.throw(_("No Employee record linked to {0}. Specify employee or export the CSV bundle.").format(doc.owner))
+			ec = frappe.get_doc({
+				"doctype": "Expense Claim",
+				"employee": emp_name,
+				"company": resolved_company,
+				"posting_date": str(doc.transaction_date or getdate())[:10],
+				"expenses": [{
+					"expense_date": str(doc.transaction_date or getdate())[:10],
+					"expense_type": doc.category or "Uncategorized",
+					"description": f"{doc.merchant or 'Expense'} ({doc.name})",
+					"amount": flt(doc.total),
+					"sanctioned_amount": flt(doc.total),
+				}],
+			})
+			ec.insert(ignore_permissions=True)
+			doc.db_set("linked_doctype", "Expense Claim")
+			doc.db_set("linked_name", ec.name)
+			doc.db_set("status", "Synced")
+			return {
+				"promoted": True,
+				"mode": "erpnext_doc",
+				"linkedDoctype": "Expense Claim",
+				"linkedName": ec.name,
+				"receipt": to_record(doc.reload() or doc),
+			}
+
+	csv_text = _build_accounting_csv([doc], target)
+	return {
+		"promoted": False,
+		"erpnext_installed": False,
+		"targetDoctype": target,
+		"csv": csv_text,
+		"accountingBundle": _accounting_row(doc, target),
+		"message": f"ERPNext/HRMS is not installed on this site — ready-to-import {target} CSV bundle generated.",
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def export_accounting_bundle(
+	target_doctype: str = "Purchase Invoice",
+	scope: str = "business",
+	currency: str = "",
+	from_date: str = "",
+	to_date: str = "",
+):
+	"""Export matching Fi Receipts as an ERPNext Data Import-ready CSV bundle."""
+	target = (target_doctype or "Purchase Invoice").strip()
+	if target not in {"Purchase Invoice", "Expense Claim"}:
+		target = "Purchase Invoice"
+
+	filters: dict = {}
+	if scope and scope != "all":
+		filters["scope"] = "Personal" if scope == "personal" else "Business"
+	if currency and currency.upper() != "ALL":
+		filters["currency"] = currency.strip().upper()
+	if not _can_access_all_team_receipts(frappe.session.user, for_write=False):
+		filters["owner"] = frappe.session.user
+
+	names = frappe.get_all(DOCTYPE, filters=filters, pluck="name", order_by="transaction_date desc", limit_page_length=500)
+	docs = []
+	for n in names:
+		d = frappe.get_doc(DOCTYPE, n)
+		tx = str(d.transaction_date or d.creation)[:10]
+		if from_date and tx < from_date[:10]:
+			continue
+		if to_date and tx > to_date[:10]:
+			continue
+		docs.append(d)
+
+	return {
+		"targetDoctype": target,
+		"count": len(docs),
+		"csv": _build_accounting_csv(docs, target),
+		"rows": [_accounting_row(d, target) for d in docs],
+	}
+
+
+def _accounting_row(doc, target: str) -> dict:
+	tx_day = str(doc.transaction_date or doc.creation)[:10]
+	cur = (doc.currency or "ZMW").upper()
+	if target == "Expense Claim":
+		return {
+			"fi_receipt": doc.name,
+			"posting_date": tx_day,
+			"expense_type": doc.category or "Uncategorized",
+			"description": f"{doc.merchant or 'Expense'} ({doc.category or 'Uncategorized'})",
+			"amount": round(flt(doc.total), 2),
+			"currency": cur,
+			"sanctioned_amount": round(flt(doc.total), 2),
+			"merchant": doc.merchant or "",
+		}
+	return {
+		"fi_receipt": doc.name,
+		"supplier": doc.merchant or "Unknown Supplier",
+		"posting_date": tx_day,
+		"bill_no": doc.name,
+		"currency": cur,
+		"expense_category": doc.category or "Uncategorized",
+		"tax_amount": round(flt(doc.tax_amount), 2),
+		"grand_total": round(flt(doc.total), 2),
+		"scope": "personal" if doc.scope == "Personal" else "business",
+	}
+
+
+def _build_accounting_csv(docs: list, target: str) -> str:
+	import csv
+	import io
+
+	buf = io.StringIO()
+	w = csv.writer(buf)
+	if target == "Expense Claim":
+		cols = ["fi_receipt", "posting_date", "expense_type", "description", "amount", "currency", "sanctioned_amount", "merchant"]
+	else:
+		cols = ["fi_receipt", "supplier", "posting_date", "bill_no", "currency", "expense_category", "tax_amount", "grand_total", "scope"]
+	w.writerow(cols)
+	for d in docs:
+		row = _accounting_row(d, target)
+		w.writerow([row[c] for c in cols])
+	return buf.getvalue()
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1021,6 +1215,8 @@ def to_record(doc) -> dict:
 			"remoteDocType": DOCTYPE,
 			"remoteName": doc.name,
 			"syncedAt": _iso(doc.modified),
+			"linkedDoctype": getattr(doc, "linked_doctype", None) or None,
+			"linkedName": getattr(doc, "linked_name", None) or None,
 		},
 		"createdAt": _iso(doc.creation),
 		"imageUrl": get_url(doc.image) if doc.image else None,
