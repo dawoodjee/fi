@@ -66,7 +66,7 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.3.0", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.3.1", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
