@@ -67,7 +67,7 @@ DEFAULT_CATEGORIES = [
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
-	return {"app": "fi", "version": "0.5.2", "status": "ok", "site": get_url()}
+	return {"app": "fi", "version": "0.6.0", "status": "ok", "site": get_url()}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -152,6 +152,27 @@ def _parse_vendor_rules(raw: str | None) -> list[dict]:
 	return []
 
 
+def _parse_user_caps(raw: str | None) -> dict:
+	if not raw:
+		return {}
+	try:
+		parsed = json.loads(raw)
+		if isinstance(parsed, dict):
+			return {str(k).strip().lower(): round(flt(v), 2) for k, v in parsed.items() if str(k).strip() and flt(v) > 0}
+	except Exception:
+		pass
+	return {}
+
+
+APPROVAL_TO_LABEL = {
+	"pending_review": "Pending Review",
+	"approved": "Approved",
+	"reimbursed": "Reimbursed",
+	"rejected": "Rejected",
+}
+LABEL_TO_APPROVAL = {v: k for k, v in APPROVAL_TO_LABEL.items()}
+
+
 def _get_fi_settings_dict() -> dict:
 	defaults = {
 		"company_name": "",
@@ -170,6 +191,7 @@ def _get_fi_settings_dict() -> dict:
 		"categories": list(DEFAULT_CATEGORIES),
 		"budgets": {},
 		"vendor_rules": [],
+		"user_caps": {},
 	}
 	if not frappe.db.exists("DocType", SETTINGS_DOCTYPE):
 		return defaults
@@ -201,6 +223,7 @@ def _get_fi_settings_dict() -> dict:
 			"categories": _parse_categories(getattr(doc, "categories_json", None)),
 			"budgets": _parse_budgets(getattr(doc, "budgets_json", None)),
 			"vendor_rules": _parse_vendor_rules(getattr(doc, "training_rules_json", None))[:200],
+			"user_caps": _parse_user_caps(getattr(doc, "user_caps_json", None)),
 		}
 	except Exception:
 		return defaults
@@ -300,6 +323,7 @@ def _build_profile_payload(user: str) -> dict:
 		"categories": settings["categories"],
 		"budgets": settings["budgets"],
 		"vendor_rules": settings["vendor_rules"],
+		"user_caps": settings["user_caps"],
 	}
 
 
@@ -335,6 +359,7 @@ def update_site_config(
 	erpnext_api_secret: str | None = None,
 	categories_json: str | None = None,
 	budgets_json: str | None = None,
+	user_caps_json: str | None = None,
 ):
 	"""Update workspace settings (System Manager only)."""
 	if "System Manager" not in frappe.get_roles():
@@ -386,6 +411,8 @@ def update_site_config(
 	if budgets_json is not None:
 		budgets = _parse_budgets(budgets_json)
 		doc.budgets_json = json.dumps(budgets)
+	if user_caps_json is not None:
+		doc.user_caps_json = json.dumps(_parse_user_caps(user_caps_json))
 
 	doc.setup_completed = 1
 	doc.save(ignore_permissions=True)
@@ -399,6 +426,7 @@ def update_site_config(
 def save_budgets_and_categories(
 	categories_json: str | None = None,
 	budgets_json: str | None = None,
+	user_caps_json: str | None = None,
 ):
 	"""Save workspace categories and/or monthly budgets."""
 	if not frappe.db.exists("DocType", SETTINGS_DOCTYPE):
@@ -410,6 +438,8 @@ def save_budgets_and_categories(
 	if budgets_json is not None:
 		budgets = _parse_budgets(budgets_json)
 		doc.budgets_json = json.dumps(budgets)
+	if user_caps_json is not None:
+		doc.user_caps_json = json.dumps(_parse_user_caps(user_caps_json))
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()
 	frappe.clear_cache()
@@ -714,6 +744,8 @@ def upload_receipt(payload, image_base64: str | None = None, device: str | None 
 		doc.client_id = client_id
 
 	_apply_record(doc, data, include_status=not existing)
+	if data.get("userCorrected") and (doc.merchant or "").strip() and flt(doc.total) > 0 and doc.status in {"Captured", "Ready for AI"}:
+		doc.status = "Extracted"
 	if device:
 		doc.device = device[:140]
 
@@ -901,6 +933,132 @@ def test_erpnext_connection():
 		frappe.throw(_("Save ERPNext URL, API Key, and API Secret first."))
 	res = _remote_erpnext_request(f"{erp_url}/api/method/frappe.auth.get_logged_user", erp_key, erp_secret, method="GET")
 	return {"ok": True, "erpnext_url": erp_url, "user": res.get("message") or ""}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_approval_status(
+	name: str | None = None,
+	client_id: str | None = None,
+	approval_status: str = "approved",
+	names_json: str | None = None,
+):
+	"""Approve, reimburse, reject, or reset one or more receipts (Admin / Accounts Manager only)."""
+	roles = set(frappe.get_roles())
+	if "System Manager" not in roles and "Accounts Manager" not in roles:
+		frappe.throw(_("Only Admins or Accounts Managers can approve receipts."), frappe.PermissionError)
+
+	key = (approval_status or "approved").strip().lower()
+	label = APPROVAL_TO_LABEL.get(key)
+	if not label:
+		frappe.throw(_("Invalid approval_status: {0}").format(approval_status))
+
+	targets: list[str] = []
+	if names_json:
+		try:
+			parsed = json.loads(names_json)
+			if isinstance(parsed, list):
+				targets.extend(str(x).strip() for x in parsed if str(x).strip())
+		except Exception:
+			pass
+	if name or client_id:
+		d = _get_doc(name, client_id)
+		targets.append(d.name)
+	if not targets:
+		frappe.throw(_("No receipts specified."))
+
+	updated_records = []
+	now_dt = datetime.now(UTC).replace(tzinfo=None)
+	for t in dict.fromkeys(targets):
+		if not frappe.db.exists(DOCTYPE, t):
+			continue
+		doc = frappe.get_doc(DOCTYPE, t)
+		doc.approval_status = label
+		if key in {"approved", "reimbursed"}:
+			doc.approved_by = frappe.session.user
+			doc.approved_at = now_dt
+		elif key == "pending_review":
+			doc.approved_by = None
+			doc.approved_at = None
+		doc.save(ignore_permissions=True)
+		updated_records.append(to_record(doc))
+
+	frappe.db.commit()
+	return {"updated": len(updated_records), "approvalStatus": key, "receipts": updated_records}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def reimbursement_summary(
+	from_date: str = "",
+	to_date: str = "",
+	currency: str = "",
+	approval_status: str = "",
+):
+	"""Aggregate per-user pending / approved / reimbursed totals against monthly user caps."""
+	filters: dict = {}
+	if not _can_access_all_team_receipts(frappe.session.user, for_write=False):
+		filters["owner"] = frappe.session.user
+	if currency and currency.upper() != "ALL":
+		filters["currency"] = currency.strip().upper()
+	if approval_status and approval_status.lower() != "all":
+		mapped = APPROVAL_TO_LABEL.get(approval_status.strip().lower())
+		if mapped:
+			filters["approval_status"] = mapped
+
+	caps = _get_fi_settings_dict().get("user_caps") or {}
+	names = frappe.get_all(DOCTYPE, filters=filters, pluck="name", limit_page_length=500)
+	buckets: dict[tuple[str, str], dict] = {}
+	for n in names:
+		doc = frappe.get_doc(DOCTYPE, n)
+		tx = str(doc.transaction_date or doc.creation)[:10]
+		if from_date and tx < from_date[:10]:
+			continue
+		if to_date and tx > to_date[:10]:
+			continue
+		owner = (doc.owner or "").strip().lower()
+		cur = (doc.currency or "ZMW").upper()
+		key = (owner, cur)
+		entry = buckets.setdefault(
+			key,
+			{
+				"user": owner,
+				"fullName": frappe.db.get_value("User", doc.owner, "full_name") or doc.owner,
+				"currency": cur,
+				"pendingTotal": 0.0,
+				"approvedTotal": 0.0,
+				"reimbursedTotal": 0.0,
+				"monthlyCap": flt(caps.get(owner) or 0.0),
+			},
+		)
+		amt = flt(doc.total)
+		st = LABEL_TO_APPROVAL.get(getattr(doc, "approval_status", "Pending Review") or "Pending Review", "pending_review")
+		if st == "approved":
+			entry["approvedTotal"] = round(entry["approvedTotal"] + amt, 2)
+		elif st == "reimbursed":
+			entry["reimbursedTotal"] = round(entry["reimbursedTotal"] + amt, 2)
+		elif st == "pending_review":
+			entry["pendingTotal"] = round(entry["pendingTotal"] + amt, 2)
+
+	rows = []
+	for e in buckets.values():
+		claimed = round(e["pendingTotal"] + e["approvedTotal"] + e["reimbursedTotal"], 2)
+		e["totalClaimed"] = claimed
+		e["isOverCap"] = bool(e["monthlyCap"] > 0 and claimed > e["monthlyCap"])
+		rows.append(e)
+	rows.sort(key=lambda r: (r["currency"], -r["totalClaimed"]))
+
+	import csv
+	import io
+	buf = io.StringIO()
+	w = csv.writer(buf)
+	w.writerow(["user", "full_name", "currency", "pending_total", "approved_total", "reimbursed_total", "monthly_cap", "over_cap"])
+	for r in rows:
+		w.writerow([
+			r["user"], r["fullName"], r["currency"],
+			f"{r['pendingTotal']:.2f}", f"{r['approvedTotal']:.2f}", f"{r['reimbursedTotal']:.2f}",
+			f"{r['monthlyCap']:.2f}" if r["monthlyCap"] > 0 else "",
+			"yes" if r["isOverCap"] else "no",
+		])
+	return {"rows": rows, "csv": buf.getvalue()}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1231,6 +1389,12 @@ def _apply_record(doc, data: dict, include_status: bool = True, include_asset: b
 		doc.uncertain_fields = json.dumps([str(x) for x in data.get("uncertainFields") if x])
 	if "userCorrected" in data:
 		doc.user_corrected = 1 if data.get("userCorrected") else 0
+	if "splits" in data and isinstance(data.get("splits"), list):
+		doc.splits_json = json.dumps(data.get("splits"))
+	if "approvalStatus" in data and data.get("approvalStatus"):
+		mapped_ap = APPROVAL_TO_LABEL.get(str(data["approvalStatus"]).strip().lower())
+		if mapped_ap and _can_access_all_team_receipts(frappe.session.user, for_write=True):
+			doc.approval_status = mapped_ap
 
 	if isinstance(data.get("lineItems"), list) and (data["lineItems"] or not include_asset):
 		doc.set("items", [])
@@ -1331,6 +1495,10 @@ def to_record(doc) -> dict:
 		"confidenceScore": flt(conf_val) if conf_val else None,
 		"uncertainFields": uncertain_list,
 		"userCorrected": bool(cint(getattr(doc, "user_corrected", 0))),
+		"approvalStatus": LABEL_TO_APPROVAL.get(getattr(doc, "approval_status", "Pending Review") or "Pending Review", "pending_review"),
+		"approvedBy": getattr(doc, "approved_by", None) or None,
+		"approvedAt": _iso(getattr(doc, "approved_at", None)) if getattr(doc, "approved_at", None) else None,
+		"splits": (json.loads(getattr(doc, "splits_json", None)) if getattr(doc, "splits_json", None) else []),
 		"lineItems": [
 			{
 				"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc.name}/{row.name}")).upper(),

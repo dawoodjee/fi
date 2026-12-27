@@ -4,4 +4,4 @@ no_cache = 1
 def get_context(context):
 	context.no_cache = 1
 	context.title = "Fi — Management Web App"
-	context.version = "0.5.2"
+	context.version = "0.6.0"

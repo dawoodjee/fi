@@ -26,7 +26,8 @@
   "section_customization",
   "categories_json",
   "budgets_json",
-  "training_rules_json"
+  "training_rules_json",
+  "user_caps_json"
  ],
  "fields": [
   {
@@ -162,6 +163,11 @@
    "fieldname": "training_rules_json",
    "fieldtype": "Long Text",
    "label": "Learned Vendor & Correction Rules JSON"
+  },
+  {
+   "fieldname": "user_caps_json",
+   "fieldtype": "Long Text",
+   "label": "Per-User Monthly Caps JSON"
   }
  ],
  "issingle": 1,

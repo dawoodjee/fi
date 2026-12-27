@@ -44,7 +44,12 @@
   "sha256",
   "section_link",
   "linked_doctype",
-  "linked_name"
+  "linked_name",
+  "section_approval",
+  "approval_status",
+  "approved_by",
+  "approved_at",
+  "splits_json"
  ],
  "fields": [
   {
@@ -282,6 +287,38 @@
    "fieldtype": "Dynamic Link",
    "label": "Linked Document",
    "options": "linked_doctype"
+  },
+  {
+   "fieldname": "section_approval",
+   "fieldtype": "Section Break",
+   "label": "Approvals & Splits"
+  },
+  {
+   "default": "Pending Review",
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Approval Status",
+   "options": "Pending Review\nApproved\nReimbursed\nRejected"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_at",
+   "fieldtype": "Datetime",
+   "label": "Approved At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "splits_json",
+   "fieldtype": "Long Text",
+   "label": "Receipt Splits JSON"
   }
  ],
  "image_field": "image",
