@@ -82,7 +82,7 @@ def ping():
 		"status": "ok",
 		"site": get_url(),
 		"release_url": "https://github.com/dawoodjee/fi-app/releases/latest",
-		"apk_url": "https://github.com/dawoodjee/fi-app/releases/latest/download/fi-android.apk",
+		"apk_url": "https://github.com/dawoodjee/fi-app/releases/download/0.8.1/fi-0.8.1.apk",
 		"release_notes": "Dark mode parity, crash guards, tooltips, concise copy & com.dawoodjee.fi bundle ID.",
 	}
 
