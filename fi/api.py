@@ -65,6 +65,15 @@ DEFAULT_CATEGORIES = [
 # ---------------------------------------------------------------------------
 
 
+def _safe_json_loads(raw, default):
+	if not raw:
+		return default
+	try:
+		return json.loads(raw)
+	except Exception:
+		return default
+
+
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def ping():
 	return {
@@ -1584,7 +1593,7 @@ def to_record(doc) -> dict:
 		"approvalStatus": LABEL_TO_APPROVAL.get(getattr(doc, "approval_status", "Pending Review") or "Pending Review", "pending_review"),
 		"approvedBy": getattr(doc, "approved_by", None) or None,
 		"approvedAt": _iso(getattr(doc, "approved_at", None)) if getattr(doc, "approved_at", None) else None,
-		"splits": (json.loads(getattr(doc, "splits_json", None)) if getattr(doc, "splits_json", None) else []),
+		"splits": _safe_json_loads(getattr(doc, "splits_json", None), []),
 		"lineItems": [
 			{
 				"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{doc.name}/{row.name}")).upper(),
