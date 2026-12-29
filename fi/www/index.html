@@ -9,12 +9,25 @@
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400&display=swap" rel="stylesheet">
   <style>
     :root {
+      color-scheme: light dark;
       --bg: #F5F5F7;
       --card: #FFFFFF;
       --ink: #111113;
       --paper: #FAF9F6;
       --muted: #6B7280;
       --line: rgba(17,17,19,0.08);
+      --pill-bg: rgba(17,17,19,0.06);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0E0E11;
+        --card: #1B1B20;
+        --ink: #FAF9F6;
+        --paper: #111113;
+        --muted: #9CA3AF;
+        --line: rgba(255,255,255,0.10);
+        --pill-bg: rgba(255,255,255,0.08);
+      }
     }
     * { box-sizing: border-box; }
     body {
@@ -48,7 +61,7 @@
     .cta-row { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
     .platforms { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 30px; }
     .pill {
-      padding: 6px 12px; border-radius: 999px; background: rgba(17,17,19,0.06);
+      padding: 6px 12px; border-radius: 999px; background: var(--pill-bg);
       font-size: 12px; font-weight: 500; color: var(--ink);
     }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin: 32px 0 68px; }
