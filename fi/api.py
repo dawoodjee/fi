@@ -78,12 +78,12 @@ def _safe_json_loads(raw, default):
 def ping():
 	return {
 		"app": "fi",
-		"version": "0.8.1",
+		"version": "0.8.2",
 		"status": "ok",
 		"site": get_url(),
 		"release_url": "https://github.com/dawoodjee/fi-app/releases/latest",
-		"apk_url": "https://github.com/dawoodjee/fi-app/releases/download/0.8.1/fi-0.8.1.apk",
-		"release_notes": "Dark mode parity, crash guards, tooltips, concise copy & com.dawoodjee.fi bundle ID.",
+		"apk_url": "https://github.com/dawoodjee/fi-app/releases/download/0.8.2/fi-0.8.2.apk",
+		"release_notes": "Auto-refresh, checked-cloud sync icon, resumable offline AI downloads & first-scan prompt.",
 	}
 
 
