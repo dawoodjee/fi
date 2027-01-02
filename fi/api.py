@@ -322,6 +322,7 @@ def _build_profile_payload(user: str) -> dict:
 		"full_name": full_name,
 		"site": get_url(),
 		"receipt_count": frappe.db.count(DOCTYPE, receipt_filters),
+		"features": ["business_reports"],
 		"roles": roles,
 		"is_system_manager": is_sys_mgr,
 		"is_admin": is_admin,
@@ -979,6 +980,96 @@ def delete_receipt(name: str | None = None, client_id: str | None = None):
 	deleted_name = doc.name
 	frappe.delete_doc(DOCTYPE, deleted_name, ignore_permissions=can_delete_all)
 	return {"deleted": True, "name": deleted_name}
+
+
+# ---------------------------------------------------------------------------
+# Business reports: sums of a day, week or month from a till such as Mii POS.
+# They are kept apart from receipts, because every receipt counts as spending.
+# ---------------------------------------------------------------------------
+
+REPORT_DOCTYPE = "Fi Business Report"
+REPORT_AMOUNTS = {
+	"charged": "charged",
+	"taxAmount": "tax_amount",
+	"sales": "sales",
+	"salesWithoutCost": "sales_without_cost",
+	"costOfGoods": "cost_of_goods",
+	"grossProfit": "gross_profit",
+	"expenses": "expenses",
+	"stockLosses": "stock_losses",
+	"leftAfterExpenses": "left_after_expenses",
+	"received": "received",
+	"owed": "owed",
+	"stockValue": "stock_value",
+	"cashDifference": "cash_difference",
+}
+
+
+def _report_record(doc) -> dict:
+	return {
+		"id": doc.client_id,
+		"name": doc.name,
+		"business": doc.business,
+		"period": doc.period.lower(),
+		"fromDate": str(doc.from_date),
+		"toDate": str(doc.to_date),
+		"currency": doc.currency,
+		"source": doc.source,
+		"itemsWithoutCost": cint(doc.items_without_cost),
+		**{key: flt(doc.get(field)) for key, field in REPORT_AMOUNTS.items()},
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def save_business_report(payload: dict | str):
+	"""Create a report, or replace the one with the same `id`, so that sending it again never makes a second one."""
+	data = _as_dict(payload)
+	client_id = str(data.get("id") or "").strip().upper()
+	period = str(data.get("period") or "").strip().capitalize()
+	if not client_id or len(client_id) > 140:
+		frappe.throw(_("A report needs an id"))
+	if period not in {"Day", "Week", "Month"} or not data.get("fromDate") or not data.get("toDate"):
+		frappe.throw(_("A report needs its period, fromDate and toDate"))
+
+	existing = frappe.db.get_value(REPORT_DOCTYPE, {"client_id": client_id})
+	doc = frappe.get_doc(REPORT_DOCTYPE, existing) if existing else frappe.new_doc(REPORT_DOCTYPE)
+	if not existing:
+		doc.client_id = client_id
+	doc.update(
+		{
+			"business": str(data.get("business") or "").strip()[:140] or "Business",
+			"period": period,
+			"from_date": getdate(str(data["fromDate"])[:10]),
+			"to_date": getdate(str(data["toDate"])[:10]),
+			"currency": str(data.get("currency") or "ZMW").strip().upper()[:3],
+			"source": str(data.get("source") or "")[:140],
+			"items_without_cost": cint(data.get("itemsWithoutCost")),
+			**{field: flt(data.get(key)) for key, field in REPORT_AMOUNTS.items()},
+		}
+	)
+	# Both check that this user may: only the owner and System Managers can change a report.
+	doc.save() if existing else doc.insert()
+	return _report_record(doc)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_business_reports(period: str | None = None, limit: int = 100):
+	"""The reports this user may see, the latest first."""
+	filters = {"period": period.strip().capitalize()} if period else {}
+	names = frappe.get_list(
+		REPORT_DOCTYPE, filters=filters, order_by="from_date desc", limit_page_length=min(max(cint(limit), 1), 500), pluck="name"
+	)
+	return [_report_record(frappe.get_doc(REPORT_DOCTYPE, name)) for name in names]
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_business_report(client_id: str):
+	"""Delete a report that this user may delete."""
+	name = frappe.db.get_value(REPORT_DOCTYPE, {"client_id": (client_id or "").strip().upper()})
+	if not name:
+		frappe.throw(_("Fi Business Report not found"), frappe.DoesNotExistError)
+	frappe.delete_doc(REPORT_DOCTYPE, name)
+	return {"deleted": True, "name": name}
 
 
 def _normalize_external_url(raw: str | None) -> str:

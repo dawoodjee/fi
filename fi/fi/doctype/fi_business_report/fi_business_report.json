@@ -1,0 +1,228 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2027-01-02 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "business",
+  "period",
+  "source",
+  "column_break_head",
+  "from_date",
+  "to_date",
+  "currency",
+  "client_id",
+  "section_profit",
+  "charged",
+  "tax_amount",
+  "sales",
+  "sales_without_cost",
+  "cost_of_goods",
+  "gross_profit",
+  "expenses",
+  "stock_losses",
+  "left_after_expenses",
+  "column_break_money",
+  "received",
+  "owed",
+  "stock_value",
+  "cash_difference",
+  "items_without_cost"
+ ],
+ "fields": [
+  {
+   "fieldname": "business",
+   "fieldtype": "Data",
+   "label": "Business",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "period",
+   "fieldtype": "Select",
+   "label": "Period",
+   "options": "Day\nWeek\nMonth",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Sent By"
+  },
+  {
+   "fieldname": "column_break_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To",
+   "reqd": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "client_id",
+   "fieldtype": "Data",
+   "label": "Client ID",
+   "unique": 1,
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_profit",
+   "fieldtype": "Section Break",
+   "label": "Profit"
+  },
+  {
+   "fieldname": "charged",
+   "fieldtype": "Float",
+   "label": "Charged to Customers",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tax_amount",
+   "fieldtype": "Float",
+   "label": "Tax",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales",
+   "fieldtype": "Float",
+   "label": "Sales without Tax",
+   "precision": "2",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_without_cost",
+   "fieldtype": "Float",
+   "label": "Of Those, Sales without a Known Cost",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cost_of_goods",
+   "fieldtype": "Float",
+   "label": "Cost of Goods Sold",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "gross_profit",
+   "fieldtype": "Float",
+   "label": "Gross Profit",
+   "precision": "2",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "expenses",
+   "fieldtype": "Float",
+   "label": "Expenses",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_losses",
+   "fieldtype": "Float",
+   "label": "Stock Losses",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "left_after_expenses",
+   "fieldtype": "Float",
+   "label": "Left after Expenses",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_money",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "received",
+   "fieldtype": "Float",
+   "label": "Money Received",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "owed",
+   "fieldtype": "Float",
+   "label": "Still Owed by Customers",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_value",
+   "fieldtype": "Float",
+   "label": "Stock Value at Cost",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_difference",
+   "fieldtype": "Float",
+   "label": "Cash Short or Over",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "fieldname": "items_without_cost",
+   "fieldtype": "Int",
+   "label": "Items in Stock without a Known Cost",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2027-01-02 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fi",
+ "name": "Fi Business Report",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "if_owner": 1,
+   "read": 1,
+   "role": "All",
+   "write": 1
+  }
+ ],
+ "sort_field": "from_date",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "business",
+ "track_changes": 1
+}
